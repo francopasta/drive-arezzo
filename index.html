@@ -32,7 +32,6 @@ main {
 }
 
 #path {
-  font-size: 16px;
   margin: 15px 0;
   overflow-wrap: anywhere;
 }
@@ -101,6 +100,116 @@ main {
   padding: 12px 0;
   font-size: 14px;
 }
+
+/* VISUALIZZATORE MULTIMEDIALE */
+
+#viewer {
+  position: fixed;
+  inset: 0;
+  background: #111;
+  color: white;
+  z-index: 9999;
+  display: none;
+  flex-direction: column;
+}
+
+#viewer.active {
+  display: flex;
+}
+
+.viewer-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  background: #202124;
+}
+
+#viewerTitle {
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+
+.viewer-button {
+  background: #383838;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 15px;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.viewer-button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+#mediaArea {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#mediaFrame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #111;
+}
+
+.viewer-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 25px;
+  padding: 14px;
+  background: #202124;
+  touch-action: pan-y;
+}
+
+#counter {
+  min-width: 70px;
+  text-align: center;
+}
+
+#swipeArea {
+  padding: 12px;
+  color: #ccc;
+  font-size: 12px;
+  text-align: center;
+  background: #202124;
+  touch-action: pan-y;
+}
+
+#originalLink {
+  color: white;
+  text-decoration: none;
+  font-size: 24px;
+}
+
+@media (max-width: 600px) {
+  header {
+    padding: 16px;
+    font-size: 20px;
+  }
+
+  .item {
+    padding: 15px 12px;
+  }
+
+  .viewer-top {
+    padding: 8px;
+  }
+
+  .viewer-button {
+    padding: 10px 13px;
+  }
+}
 </style>
 </head>
 
@@ -128,20 +237,83 @@ main {
 
 </main>
 
+<!-- VISUALIZZATORE -->
+
+<div id="viewer" role="dialog" aria-modal="true"
+     aria-label="Visualizzatore multimediale">
+
+  <div class="viewer-top">
+
+    <button class="viewer-button"
+            onclick="closeViewer()"
+            aria-label="Chiudi">✕</button>
+
+    <div id="viewerTitle"></div>
+
+    <a id="originalLink"
+       target="_blank"
+       rel="noopener noreferrer"
+       title="Apri originale">↗</a>
+
+    <button class="viewer-button"
+            onclick="toggleFullscreen()"
+            aria-label="Schermo intero">⛶</button>
+
+  </div>
+
+  <div id="mediaArea">
+    <iframe
+      id="mediaFrame"
+      title="Anteprima file"
+      allow="autoplay; fullscreen"
+      allowfullscreen>
+    </iframe>
+  </div>
+
+  <div id="swipeArea">
+    ← Scorri qui per cambiare foto o video →
+  </div>
+
+  <div class="viewer-bottom" id="viewerControls">
+
+    <button id="prevButton"
+            class="viewer-button"
+            onclick="previousMedia()"
+            aria-label="Precedente">❮</button>
+
+    <div id="counter"></div>
+
+    <button id="nextButton"
+            class="viewer-button"
+            onclick="nextMedia()"
+            aria-label="Successivo">❯</button>
+
+  </div>
+
+</div>
+
 <script>
 
-const API_KEY = 'AIzaSyCj-jR-2paUmYuvEzfHS5BmqqBGcKi8hvs';
+const WORKER_URL =
+  'https://drive-arezzo.francopasta.workers.dev/';
 
-const ROOT_ID = '1VY3rX2sEGpjD2sEx5ZoGjGo5VuAwqcUE';
+const ROOT_ID =
+  '1VY3rX2sEGpjD2sEx5ZoGjGo5VuAwqcUE';
 
-const FOLDER_TYPE = 'application/vnd.google-apps.folder';
+const FOLDER_TYPE =
+  'application/vnd.google-apps.folder';
 
 let stack = [
   { id: ROOT_ID, name: 'Drive Arezzo' }
 ];
 
 let items = [];
+let mediaItems = [];
+let mediaIndex = 0;
 let requestId = 0;
+let lastFocused = null;
+
+/* CARICAMENTO CARTELLE */
 
 async function loadFolder() {
 
@@ -169,27 +341,22 @@ async function loadFolder() {
 
     do {
 
-      const params = new URLSearchParams({
-        key: API_KEY,
-        q: "'" + folder.id + "' in parents and trashed = false",
-        fields: 'nextPageToken,files(id,name,mimeType,webViewLink)',
-        pageSize: '1000'
-      });
+      const url = new URL(WORKER_URL);
+
+      url.searchParams.set('folder', folder.id);
 
       if (pageToken) {
-        params.set('pageToken', pageToken);
+        url.searchParams.set('pageToken', pageToken);
       }
 
-      const response = await fetch(
-        'https://www.googleapis.com/drive/v3/files?' +
-        params.toString()
-      );
-
+      const response = await fetch(url.toString());
       const data = await response.json();
 
-      if (!response.ok) {
+      if (!response.ok || data.error) {
         throw new Error(
-          data.error?.message || 'Errore API'
+          typeof data.error === 'string'
+            ? data.error
+            : data.error?.message || 'Errore di caricamento'
         );
       }
 
@@ -232,12 +399,10 @@ async function loadFolder() {
 }
 
 function goBack() {
-
   if (stack.length > 1) {
     stack.pop();
     loadFolder();
   }
-
 }
 
 function openFolder(folder) {
@@ -248,6 +413,13 @@ function openFolder(folder) {
   });
 
   loadFolder();
+
+}
+
+function isMedia(file) {
+
+  return file.mimeType.startsWith('image/') ||
+         file.mimeType.startsWith('video/');
 
 }
 
@@ -268,6 +440,24 @@ function getIcon(file) {
 
 }
 
+function originalUrl(file) {
+
+  const url = new URL(
+    file.webViewLink ||
+    'https://drive.google.com/open?id=' +
+    encodeURIComponent(file.id)
+  );
+
+  if (file.resourceKey) {
+    url.searchParams.set('resourcekey', file.resourceKey);
+  }
+
+  return url.toString();
+
+}
+
+/* VISUALIZZAZIONE ELENCO */
+
 function render() {
 
   const search = document
@@ -279,7 +469,6 @@ function render() {
   );
 
   const list = document.getElementById('list');
-
   list.replaceChildren();
 
   const folders = filtered.filter(
@@ -293,9 +482,10 @@ function render() {
   filtered.forEach(file => {
 
     const isFolder = file.mimeType === FOLDER_TYPE;
+    const media = isMedia(file);
 
     const row = document.createElement(
-      isFolder ? 'button' : 'a'
+      isFolder || media ? 'button' : 'a'
     );
 
     row.className = 'item';
@@ -310,7 +500,7 @@ function render() {
 
     const arrow = document.createElement('span');
     arrow.className = 'arrow';
-    arrow.textContent = isFolder ? '›' : '↗';
+    arrow.textContent = isFolder || media ? '›' : '↗';
 
     row.append(icon, name, arrow);
 
@@ -318,11 +508,13 @@ function render() {
 
       row.onclick = () => openFolder(file);
 
+    } else if (media) {
+
+      row.onclick = () => openViewer(file);
+
     } else {
 
-      row.href = file.webViewLink ||
-        'https://drive.google.com/open?id=' + file.id;
-
+      row.href = originalUrl(file);
       row.target = '_blank';
       row.rel = 'noopener noreferrer';
 
@@ -333,6 +525,178 @@ function render() {
   });
 
 }
+
+/* VISUALIZZATORE FOTO E VIDEO */
+
+function openViewer(file) {
+
+  mediaItems = items.filter(isMedia);
+
+  mediaIndex = mediaItems.findIndex(
+    f => f.id === file.id
+  );
+
+  if (mediaIndex < 0) return;
+
+  lastFocused = document.activeElement;
+
+  document.getElementById('viewer')
+    .classList.add('active');
+
+  document.body.style.overflow = 'hidden';
+
+  showMedia();
+
+  document.querySelector('.viewer-top button').focus();
+
+}
+
+function showMedia() {
+
+  const file = mediaItems[mediaIndex];
+
+  if (!file) return;
+
+  document.getElementById('viewerTitle').textContent =
+    file.name;
+
+  document.getElementById('counter').textContent =
+    (mediaIndex + 1) + ' / ' + mediaItems.length;
+
+  document.getElementById('originalLink').href =
+    originalUrl(file);
+
+  const preview = new URL(
+    'https://drive.google.com/file/d/' +
+    encodeURIComponent(file.id) + '/preview'
+  );
+
+  if (file.resourceKey) {
+    preview.searchParams.set(
+      'resourcekey',
+      file.resourceKey
+    );
+  }
+
+  document.getElementById('mediaFrame').src =
+    preview.toString();
+
+  document.getElementById('prevButton').disabled =
+    mediaIndex === 0;
+
+  document.getElementById('nextButton').disabled =
+    mediaIndex === mediaItems.length - 1;
+
+}
+
+function nextMedia() {
+
+  if (mediaIndex < mediaItems.length - 1) {
+    mediaIndex++;
+    showMedia();
+  }
+
+}
+
+function previousMedia() {
+
+  if (mediaIndex > 0) {
+    mediaIndex--;
+    showMedia();
+  }
+
+}
+
+function closeViewer() {
+
+  document.getElementById('viewer')
+    .classList.remove('active');
+
+  document.getElementById('mediaFrame').src =
+    'about:blank';
+
+  document.body.style.overflow = '';
+
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+
+  if (lastFocused) {
+    lastFocused.focus();
+  }
+
+}
+
+async function toggleFullscreen() {
+
+  const viewer = document.getElementById('viewer');
+
+  try {
+
+    if (document.fullscreenElement) {
+
+      await document.exitFullscreen();
+
+    } else if (viewer.requestFullscreen) {
+
+      await viewer.requestFullscreen();
+
+    }
+
+  } catch (error) {
+    // Il visualizzatore rimane aperto normalmente.
+  }
+
+}
+
+/* TASTIERA COMPUTER */
+
+document.addEventListener('keydown', event => {
+
+  if (!document.getElementById('viewer')
+      .classList.contains('active')) return;
+
+  if (event.key === 'ArrowRight') nextMedia();
+  if (event.key === 'ArrowLeft') previousMedia();
+  if (event.key === 'Escape') closeViewer();
+
+});
+
+/* SCORRIMENTO SMARTPHONE */
+
+let touchStartX = 0;
+let touchStartY = 0;
+
+const swipeZones = [
+  document.getElementById('swipeArea'),
+  document.getElementById('viewerControls')
+];
+
+swipeZones.forEach(zone => {
+
+  zone.addEventListener('touchstart', event => {
+
+    touchStartX = event.changedTouches[0].screenX;
+    touchStartY = event.changedTouches[0].screenY;
+
+  }, { passive: true });
+
+  zone.addEventListener('touchend', event => {
+
+    const dx =
+      event.changedTouches[0].screenX - touchStartX;
+
+    const dy =
+      event.changedTouches[0].screenY - touchStartY;
+
+    if (Math.abs(dy) > Math.abs(dx)) return;
+
+    if (dx < -50) nextMedia();
+    if (dx > 50) previousMedia();
+
+  }, { passive: true });
+
+});
 
 loadFolder();
 
