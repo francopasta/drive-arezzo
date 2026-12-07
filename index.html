@@ -344,6 +344,7 @@ async function loadFolder() {
       const url = new URL(WORKER_URL);
 
       url.searchParams.set('folder', folder.id);
+      url.searchParams.set('path', stack.map(f => f.id).join(','));
 
       if (pageToken) {
         url.searchParams.set('pageToken', pageToken);
