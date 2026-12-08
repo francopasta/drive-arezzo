@@ -259,6 +259,12 @@ background: white; font-size: 18px; color: #333;">
 
     <div id="viewerTitle"></div>
 
+    <button class="viewer-button"
+        onclick="shareFile()"
+        style="font-size: 13px; padding: 10px 8px;"
+        aria-label="Condividi"
+        title="Condividi">Condividi</button>
+
     <a id="originalLink"
        target="_blank"
        rel="noopener noreferrer"
@@ -325,6 +331,8 @@ let lastFocused = null;
 /* CARICAMENTO CARTELLE */
 
 async function loadFolder() {
+
+  loadedPath = '';
 
   const request = ++requestId;
   const folder = stack[stack.length - 1];
@@ -397,6 +405,9 @@ async function loadFolder() {
 
     render();
 
+    loadedPath = stack.map(f => f.id).join(',');
+    return true;
+
   } catch (error) {
 
     if (request !== requestId) return;
@@ -409,10 +420,15 @@ async function loadFolder() {
 }
 
 function goBack() {
+
   if (stack.length > 1) {
-    stack.pop();
-    loadFolder();
+
+    const parent = stack.slice(0, -1);
+
+    returnTo(makeUrl('', parent));
+
   }
+
 }
 
 function openFolder(folder) {
@@ -421,6 +437,8 @@ function openFolder(folder) {
     id: folder.id,
     name: folder.name
   });
+
+  pushUrl(makeUrl());
 
   loadFolder();
 
@@ -538,7 +556,7 @@ function render() {
 
 /* VISUALIZZATORE FOTO E VIDEO */
 
-function openViewer(file) {
+function openViewer(file, updateUrl = true) {
 
   mediaItems = items.filter(isMedia);
 
@@ -555,17 +573,29 @@ function openViewer(file) {
 
   document.body.style.overflow = 'hidden';
 
-  showMedia();
+    if (updateUrl) {
+    pushUrl(makeUrl(file.id));
+  }
+
+  showMedia(updateUrl);
 
   document.querySelector('.viewer-top button').focus();
 
 }
 
-function showMedia() {
+function showMedia(updateUrl = true) {
 
   const file = mediaItems[mediaIndex];
 
   if (!file) return;
+
+    if (updateUrl) {
+    history.replaceState(
+      history.state,
+      '',
+      makeUrl(file.id)
+    );
+  }
 
   document.getElementById('viewerTitle').textContent =
     file.name;
@@ -617,7 +647,11 @@ function previousMedia() {
 
 }
 
-function closeViewer() {
+function closeViewer(updateUrl = true) {
+
+  if (updateUrl) {
+    returnTo(makeUrl());
+  }
 
   document.getElementById('viewer')
     .classList.remove('active');
@@ -708,7 +742,222 @@ swipeZones.forEach(zone => {
 
 });
 
-loadFolder();
+/* URL DINAMICI E CONDIVISIONE */
+
+let loadedPath = '';
+let routeVersion = 0;
+
+function makeUrl(fileId = '', folders = stack) {
+
+  const url = new URL(window.location.href);
+
+  url.search = '';
+  url.hash = '';
+
+  if (folders.length > 1) {
+
+    url.searchParams.set(
+      'path',
+      folders.map(f => f.id).join(',')
+    );
+
+  }
+
+  if (fileId) {
+    url.searchParams.set('file', fileId);
+  }
+
+  return url.toString();
+
+}
+
+function pushUrl(url) {
+
+  if (url === window.location.href) return;
+
+  history.pushState(
+    { from: window.location.href },
+    '',
+    url
+  );
+
+}
+
+function returnTo(url) {
+
+  if (history.state?.from === url) {
+
+    history.back();
+
+  } else {
+
+    history.replaceState(null, '', url);
+    restoreFromUrl();
+
+  }
+
+}
+
+/* APERTURA DEI LINK CONDIVISI */
+
+async function restoreFromUrl() {
+
+  const version = ++routeVersion;
+
+  const params = new URLSearchParams(
+    window.location.search
+  );
+
+  const ids = (
+    params.get('path') || ROOT_ID
+  ).split(',');
+
+  const fileId = params.get('file');
+
+  const main = document.querySelector('main');
+
+  closeViewer(false);
+
+  main.inert = true;
+
+  try {
+
+    if (
+      ids[0] !== ROOT_ID ||
+      ids.length > 30 ||
+      new Set(ids).size !== ids.length ||
+      ids.some(id => !/^[a-zA-Z0-9_-]+$/.test(id))
+    ) {
+      throw new Error('Percorso non valido');
+    }
+
+    const targetPath = ids.join(',');
+
+    if (loadedPath !== targetPath) {
+
+      stack = [
+        { id: ROOT_ID, name: 'Arezzo' }
+      ];
+
+      let success = await loadFolder();
+
+      if (version !== routeVersion) return;
+      if (!success) return;
+
+      for (let i = 1; i < ids.length; i++) {
+
+        const folder = items.find(f =>
+          f.id === ids[i] &&
+          f.mimeType === FOLDER_TYPE
+        );
+
+        if (!folder) {
+          throw new Error('Cartella non disponibile');
+        }
+
+        stack.push({
+          id: folder.id,
+          name: folder.name
+        });
+
+        success = await loadFolder();
+
+        if (version !== routeVersion) return;
+        if (!success) return;
+
+      }
+
+    }
+
+    if (fileId) {
+
+      const file = items.find(f =>
+        f.id === fileId && isMedia(f)
+      );
+
+      if (file) {
+
+        openViewer(file, false);
+
+      } else {
+
+        document.getElementById('status').textContent =
+          'Il file condiviso non è più disponibile.';
+
+      }
+
+    }
+
+  } catch (error) {
+
+    if (version !== routeVersion) return;
+
+    document.getElementById('status').textContent =
+      'Errore: ' + error.message;
+
+  } finally {
+
+    if (version === routeVersion) {
+      main.inert = false;
+    }
+
+  }
+
+}
+
+/* PULSANTE CONDIVIDI */
+
+async function shareFile() {
+
+  const file = mediaItems[mediaIndex];
+
+  if (!file) return;
+
+  const url = makeUrl(file.id);
+
+  if (navigator.share) {
+
+    try {
+
+      await navigator.share({
+        title: file.name,
+        url: url
+      });
+
+      return;
+
+    } catch (error) {
+
+      if (error.name === 'AbortError') return;
+
+    }
+
+  }
+
+  try {
+
+    await navigator.clipboard.writeText(url);
+
+    alert('Link copiato negli appunti!');
+
+  } catch (error) {
+
+    window.prompt('Copia questo link:', url);
+
+  }
+
+}
+
+/* TASTO INDIETRO DEL BROWSER */
+
+window.addEventListener(
+  'popstate',
+  restoreFromUrl
+);
+
+/* AVVIO DEL SITO */
+
+restoreFromUrl();
 
 </script>
 
