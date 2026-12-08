@@ -265,11 +265,7 @@ background: white; font-size: 18px; color: #333;">
         aria-label="Condividi"
         title="Condividi">Condividi</button>
 
-    <a id="originalLink"
-       target="_blank"
-       rel="noopener noreferrer"
-       title="Apri originale">↗</a>
-
+    
     <button class="viewer-button"
             onclick="toggleFullscreen()"
             aria-label="Schermo intero">⛶</button>
@@ -603,8 +599,7 @@ function showMedia(updateUrl = true) {
   document.getElementById('counter').textContent =
     (mediaIndex + 1) + ' / ' + mediaItems.length;
 
-  document.getElementById('originalLink').href =
-    originalUrl(file);
+
 
   const preview = new URL(
     'https://drive.google.com/file/d/' +
